@@ -1,11 +1,22 @@
-const iniciarSqlite = require('sql.js');
-const { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync } = require('node:fs');
-const { dirname } = require('node:path');
-const iniciales = require('./datos-iniciales');
+const iniciarSqlite = require("sql.js");
+const {
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+  renameSync,
+} = require("node:fs");
+const { dirname } = require("node:path");
+const iniciales = require("./datos-iniciales");
 
 async function crearBaseDatos({ archivo, sembrar = true } = {}) {
-  const Sqlite = await iniciarSqlite();
-  let base = archivo && existsSync(archivo) ? new Sqlite.Database(readFileSync(archivo)) : new Sqlite.Database();
+  const Sqlite = await iniciarSqlite({
+    wasmBinary: readFileSync(require.resolve("sql.js/dist/sql-wasm.wasm")),
+  });
+  let base =
+    archivo && existsSync(archivo)
+      ? new Sqlite.Database(readFileSync(archivo))
+      : new Sqlite.Database();
   base.run(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS eventos (
@@ -55,43 +66,69 @@ async function crearBaseDatos({ archivo, sembrar = true } = {}) {
   function persistir() {
     if (!archivo) return;
     mkdirSync(dirname(archivo), { recursive: true });
-    writeFileSync(`${archivo}.temporal`, Buffer.from(base.export()));
+    writeFileSync(`${archivo}.temporal`, Buffer.from(exportar()));
     renameSync(`${archivo}.temporal`, archivo);
   }
 
+  function exportar() {
+    const contenido = base.export();
+    base.run("PRAGMA foreign_keys = ON");
+    return contenido;
+  }
+
   function transaccion(operacion) {
-    const anterior = archivo ? base.export() : null;
+    const anterior = archivo ? exportar() : null;
     let confirmada = false;
-    base.run('BEGIN IMMEDIATE');
+    base.run("BEGIN IMMEDIATE");
     try {
       const resultado = operacion();
-      base.run('COMMIT');
+      base.run("COMMIT");
       confirmada = true;
       try {
         persistir();
       } catch (error) {
         base.close();
         base = new Sqlite.Database(anterior);
-        base.run('PRAGMA foreign_keys = ON');
+        base.run("PRAGMA foreign_keys = ON");
         throw error;
       }
       return resultado;
     } catch (error) {
-      if (!confirmada) base.run('ROLLBACK');
+      if (!confirmada) base.run("ROLLBACK");
       throw error;
     }
   }
 
-  if (sembrar && !consultar("SELECT clave FROM configuracion WHERE clave = 'datos_iniciales'").length) {
+  if (
+    sembrar &&
+    !consultar(
+      "SELECT clave FROM configuracion WHERE clave = 'datos_iniciales'",
+    ).length
+  ) {
     transaccion(() => {
-      for (const evento of iniciales.eventos) base.run('INSERT INTO eventos (titulo, descripcion, tipo, fecha, hora, lugar, capacidad) VALUES (?, ?, ?, ?, ?, ?, ?)', evento);
-      for (const participante of iniciales.participantes) base.run('INSERT INTO participantes (nombres, apellidos, correo, tipo) VALUES (?, ?, ?, ?)', participante);
-      base.run('INSERT INTO inscripciones (evento_id, participante_id) VALUES (1, 1), (1, 2), (2, 2), (3, 3), (4, 4)');
+      for (const evento of iniciales.eventos)
+        base.run(
+          "INSERT INTO eventos (titulo, descripcion, tipo, fecha, hora, lugar, capacidad) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          evento,
+        );
+      for (const participante of iniciales.participantes)
+        base.run(
+          "INSERT INTO participantes (nombres, apellidos, correo, tipo) VALUES (?, ?, ?, ?)",
+          participante,
+        );
+      base.run(
+        "INSERT INTO inscripciones (evento_id, participante_id) VALUES (1, 1), (1, 2), (2, 2), (3, 3), (4, 4)",
+      );
       base.run("INSERT INTO configuracion (clave) VALUES ('datos_iniciales')");
     });
   }
 
-  return { consultar, ejecutar: (sql, parametros = []) => base.run(sql, parametros), transaccion, cerrar: () => base.close() };
+  return {
+    consultar,
+    ejecutar: (sql, parametros = []) => base.run(sql, parametros),
+    transaccion,
+    cerrar: () => base.close(),
+  };
 }
 
 module.exports = { crearBaseDatos };
