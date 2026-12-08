@@ -1,0 +1,7 @@
+node_modules/
+cliente/dist/
+servidor/datos/*.sqlite
+coverage/
+*.log
+.env
+.herramientas/
